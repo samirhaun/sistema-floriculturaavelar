@@ -31,6 +31,47 @@ class Nfe_service {
         $this->CI->load->model('loja/notas_fiscais_model');
         $this->CI->load->library('focus_nfe');
         $this->CI->load->library('fiscal_pedido');
+        $this->garantir_estrutura();
+    }
+
+    /**
+     * Aplica a migration 027 no primeiro uso da NF-e: o banco da Locaweb nao
+     * aceita conexao externa para rodar o SQL. Idempotente (so cria o que
+     * falta) e roda apenas nas telas da NF-e, onde este servico e' carregado.
+     */
+    private function garantir_estrutura()
+    {
+        $db = $this->CI->db;
+        if (!$db->table_exists('clientes_fiscal')) {
+            $db->query("CREATE TABLE IF NOT EXISTS clientes_fiscal (
+                id INT NOT NULL AUTO_INCREMENT,
+                clientes_id INT NOT NULL,
+                cnpj VARCHAR(14) NOT NULL,
+                razao_social VARCHAR(60) NOT NULL,
+                inscricao_estadual VARCHAR(20) DEFAULT NULL,
+                indicador_inscricao_estadual TINYINT NOT NULL DEFAULT 9,
+                logradouro VARCHAR(60) NOT NULL,
+                numero VARCHAR(60) NOT NULL,
+                complemento VARCHAR(60) DEFAULT NULL,
+                bairro VARCHAR(60) NOT NULL,
+                municipio VARCHAR(60) NOT NULL,
+                codigo_municipio CHAR(7) NOT NULL,
+                uf CHAR(2) NOT NULL,
+                cep CHAR(8) NOT NULL,
+                telefone VARCHAR(14) DEFAULT NULL,
+                email VARCHAR(100) DEFAULT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_clientes_fiscal_cliente (clientes_id),
+                KEY idx_clientes_fiscal_cnpj (cnpj)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8");
+            log_message('info', 'NF-e: tabela clientes_fiscal criada (migration 027).');
+        }
+        if (!$db->field_exists('destinatario_json', 'notas_fiscais')) {
+            $db->query('ALTER TABLE notas_fiscais ADD COLUMN destinatario_json MEDIUMTEXT NULL AFTER resposta_json');
+            log_message('info', 'NF-e: coluna notas_fiscais.destinatario_json criada (migration 027).');
+        }
     }
 
     // ------------------------------------------------------------------
