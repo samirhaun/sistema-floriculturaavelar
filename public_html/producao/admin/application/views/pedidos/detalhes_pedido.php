@@ -1,5 +1,5 @@
             <div class="row wrapper border-bottom white-bg page-heading">
-            <div class="col-lg-6">
+            <div class="col-lg-4">
                 <h2>Detalhes do pedido</h2>
                 <ol class="breadcrumb">
                     <li>
@@ -27,13 +27,35 @@
 
             <div class="col-lg-2">
                 <div class="title-action">
+                    <?php
+                        // NF-e autorizada/em processamento no pedido: o cupom nao pode ser emitido (nota em dobro).
+                        $nfe_ativa = !empty($nota_fiscal_nfe) && in_array($nota_fiscal_nfe->status, array('autorizada', 'processando', 'enviando'), true);
+                    ?>
                     <?php if(!empty($nota_fiscal) && $nota_fiscal->status === 'autorizada'): ?>
                         <a href="<?php echo base_url('loja/nfce/imprimir?pedido='.$pedido_id) ?>" target="_blank" class="btn btn-success"><i class="fa fa-print"></i> Reimprimir NFC-e</a>
+                    <?php elseif($nfe_ativa): ?>
+                        <button type="button" class="btn btn-default" disabled title="Este pedido já tem NF-e"><i class="fa fa-qrcode"></i> NFC-e indisponível (NF-e)</button>
                     <?php else: ?>
                         <form method="post" action="<?php echo base_url('loja/nfce/emitir') ?>" target="_blank" style="display:inline"><input type="hidden" name="pedido_id" value="<?php echo (int) $pedido_id ?>"><button class="btn btn-success"><i class="fa fa-qrcode"></i> Emitir e imprimir NFC-e</button></form>
                     <?php endif; ?>
                 </div>
             </div>
+
+            <?php if(!empty($nfe_habilitada)): ?>
+            <div class="col-lg-2">
+                <div class="title-action">
+                    <?php if(!empty($nota_fiscal_nfe) && $nota_fiscal_nfe->status === 'autorizada'): ?>
+                        <a href="<?php echo base_url('loja/nfe/imprimir?pedido='.$pedido_id) ?>" target="_blank" class="btn btn-info"><i class="fa fa-file-pdf-o"></i> Reimprimir NF-e</a>
+                    <?php elseif(!empty($nota_fiscal_nfe) && in_array($nota_fiscal_nfe->status, array('processando', 'enviando'), true)): ?>
+                        <form method="post" action="<?php echo base_url('loja/nfe/consultar') ?>" style="display:inline"><input type="hidden" name="pedido_id" value="<?php echo (int) $pedido_id ?>"><button class="btn btn-info"><i class="fa fa-search"></i> Consultar NF-e</button></form>
+                    <?php elseif(!empty($nota_fiscal) && $nota_fiscal->status === 'autorizada'): ?>
+                        <button type="button" class="btn btn-default" disabled title="Este pedido já tem NFC-e autorizada"><i class="fa fa-file-text-o"></i> Emitir NF-e</button>
+                    <?php else: ?>
+                        <a href="<?php echo base_url('loja/nfe/conferir?pedido='.$pedido_id) ?>" class="btn btn-info"><i class="fa fa-file-text-o"></i> Emitir NF-e</a>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <?php endif; ?>
 
             <?php if(!empty($pedido->bilhete)): ?>
 
@@ -61,6 +83,13 @@
                             <button class="btn btn-warning btn-sm"><i class="fa fa-user-secret"></i> Cliente não quer se identificar: emitir como retirada</button>
                         </form>
                         <?php endif; ?>
+                    </div>
+                    <?php endif; ?>
+                    <?php if(!empty($nota_fiscal_nfe) && in_array($nota_fiscal_nfe->status, array('erro', 'rejeitada')) && !empty($nota_fiscal_nfe->erro)): ?>
+                    <div class="alert alert-danger hidden-print">
+                        <strong>NF-e não emitida<?php echo $nota_fiscal_nfe->status === 'rejeitada' ? ' (rejeitada pela SEFAZ)' : ''; ?>:</strong>
+                        <?php echo html_escape($nota_fiscal_nfe->erro); ?>
+                        <br><small>Última tentativa em <?php echo date('d/m/Y H:i', strtotime($nota_fiscal_nfe->updated_at)); ?>. Corrija os dados e clique em "Emitir NF-e" de novo.</small>
                     </div>
                     <?php endif; ?>
                     <?php if($pedido): ?>

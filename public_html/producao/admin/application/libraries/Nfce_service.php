@@ -14,6 +14,8 @@ class Nfce_service {
         $this->fiscal = $this->CI->config->item('fiscal');
         $this->CI->load->model('loja/notas_fiscais_model');
         $this->CI->load->library('focus_nfe');
+        // Regra fiscal de itens/frete/desconto compartilhada com a NF-e.
+        $this->CI->load->library('fiscal_pedido');
     }
 
     /**
@@ -25,12 +27,17 @@ class Nfce_service {
      * $permitir_dinheiro: emissao manual (botao do pedido). A emissao automatica
      * no fechamento da venda continua so para vendas com pagamento nao-dinheiro.
      */
-    public function emitir_pedido($pedido_id, $como_retirada = false, $usuario_id = null, $permitir_dinheiro = false)
+    public function emitir_pedido($pedido_id, $como_retirada = false, $usuario_id = null, $permitir_dinheiro = false, $nova_referencia = null)
     {
         $pedido_id = (int) $pedido_id;
         if (!$pedido_id) throw new RuntimeException('Pedido nao informado.');
         if (empty($this->fiscal['enabled'])) throw new RuntimeException('Emissao fiscal esta desabilitada.');
         if (($this->fiscal['documento_padrao'] ?? null) !== 'nfce') throw new RuntimeException('Documento fiscal configurado nao e NFC-e.');
+        // Nunca duas notas para a mesma venda: com NF-e autorizada (ou ainda em
+        // processamento na Focus) o cupom nao pode ser emitido.
+        if ($this->CI->notas_fiscais_model->pedido_tem_nota_ativa($pedido_id, 'nfe')) {
+            throw new RuntimeException('Este pedido ja tem NF-e autorizada ou em processamento. Nao emita NFC-e em dobro.');
+        }
         if (!$this->CI->notas_fiscais_model->pedido_pronto_para_emitir($pedido_id, $permitir_dinheiro)) {
             throw new RuntimeException($permitir_dinheiro ? 'A NFC-e so pode ser emitida apos a confirmacao de todas as parcelas.' : 'A NFC-e automatica exige parcelas pagas e um pagamento que nao seja dinheiro. Para venda em dinheiro, emita pelo botao do pedido.');
         }
@@ -40,6 +47,24 @@ class Nfce_service {
         $nota_id = $nota ? (int) $nota->id : $this->CI->notas_fiscais_model->criar_pendente($pedido_id, $this->fiscal['ambiente'], $permitir_dinheiro);
         if (!$nota_id) throw new RuntimeException('Nao foi possivel criar a pendencia fiscal do pedido.');
         $nota = $this->CI->notas_fiscais_model->buscar_por_pedido($pedido_id);
+
+        if ($nova_referencia) {
+            $this->CI->notas_fiscais_model->atualizar($nota_id, array(
+                'referencia' => $nova_referencia,
+                'status' => 'pendente',
+                'numero' => null,
+                'serie' => null,
+                'chave_acesso' => null,
+                'protocolo' => null,
+                'xml_url' => null,
+                'danfe_url' => null,
+                'resposta_json' => null,
+                'erro' => null,
+                'autorizada_em' => null,
+                'cancelada_em' => null,
+            ));
+            $nota = $this->CI->notas_fiscais_model->buscar_por_pedido($pedido_id);
+        }
 
         try {
             list($payload, $itens, $pagamentos, $totais) = $this->montar_payload($pedido_id, $como_retirada);
@@ -82,93 +107,76 @@ class Nfce_service {
         return $this->CI->notas_fiscais_model->buscar_por_pedido($pedido_id);
     }
 
+    /**
+     * Gera uma nova emissao para uma NFC-e que ficou em erro ou foi rejeitada.
+     * Antes de reenviar, consulta a referencia antiga na Focus para nao duplicar
+     * uma nota que na verdade foi autorizada ou que ainda esta processando.
+     */
+    public function reemitir_pedido($pedido_id, $usuario_id = null)
+    {
+        $pedido_id = (int) $pedido_id;
+        $nota = $this->CI->notas_fiscais_model->buscar_por_pedido($pedido_id);
+        if (!$nota) throw new RuntimeException('NFC-e do pedido nao encontrada.');
+        if (!in_array($nota->status, array('erro', 'rejeitada'), true)) {
+            throw new RuntimeException('Somente NFC-e com erro ou rejeitada podem ser reemitidas.');
+        }
+        if (empty($this->fiscal['enabled'])) throw new RuntimeException('Emissao fiscal esta desabilitada.');
+
+        try {
+            $consulta = $this->CI->focus_nfe->consultar_nfce($nota->referencia);
+            $corpo = $consulta['resposta'];
+            $statusFocus = $corpo['status'] ?? null;
+            if ($consulta['status_http'] === 200 && $statusFocus === 'autorizado' && (string) ($corpo['status_sefaz'] ?? '') === '100') {
+                $this->CI->notas_fiscais_model->atualizar($nota->id, array(
+                    'status' => 'autorizada',
+                    'numero' => $corpo['numero'] ?? null,
+                    'serie' => $corpo['serie'] ?? null,
+                    'chave_acesso' => $corpo['chave_nfe'] ?? null,
+                    'protocolo' => $corpo['protocolo'] ?? null,
+                    'xml_url' => $corpo['caminho_xml_nota_fiscal'] ?? null,
+                    'danfe_url' => $corpo['caminho_danfe'] ?? null,
+                    'resposta_json' => json_encode($corpo, JSON_UNESCAPED_UNICODE),
+                    'erro' => null,
+                    'autorizada_em' => date('Y-m-d H:i:s'),
+                ));
+                return $this->CI->notas_fiscais_model->buscar_por_pedido($pedido_id);
+            }
+            if ($consulta['status_http'] === 200 && in_array($statusFocus, array('processando', 'enviando'), true)) {
+                throw new RuntimeException('A NFC-e anterior ainda esta em processamento. Aguarde a consulta antes de gerar outra.');
+            }
+        } catch (RuntimeException $e) {
+            throw $e;
+        } catch (Exception $e) {
+            log_message('warning', 'NFC-e pedido #'.$pedido_id.': consulta da referencia antiga falhou: '.$e->getMessage());
+        }
+
+        $referencia = 'pedido'.$pedido_id.'nfce'.date('YmdHis').substr(md5(uniqid('', true)), 0, 6);
+
+        return $this->emitir_pedido($pedido_id, !empty($nota->emitida_como_retirada_por), $usuario_id, true, $referencia);
+    }
+
     private function montar_payload($pedido_id, $como_retirada = false)
     {
-        $pedido = $this->CI->db->select('pedidos.*, clientes.nome AS cliente_nome, clientes.cpf AS cliente_cpf')
-            ->from('pedidos')->join('clientes', 'clientes.id = pedidos.clientes_id', 'left')
-            ->where('pedidos.id', $pedido_id)->get()->row();
-        if (!$pedido) throw new RuntimeException('Pedido nao encontrado.');
-
-        $produtos = $this->CI->db->select('pedido_produto.id AS pedido_produto_id, pedido_produto.produtos_id, pedido_produto.quantidade, pedido_produto.valor_total AS valor_item, produtos.titulo, produtos.nfce_ncm, produtos.nfce_csosn, produtos.nfce_pis_cst, produtos.nfce_cofins_cst, produtos.nfce_cfop, grupos_fiscais_nfce.ncm AS grupo_ncm, grupos_fiscais_nfce.csosn AS grupo_csosn, grupos_fiscais_nfce.pis_cst AS grupo_pis, grupos_fiscais_nfce.cofins_cst AS grupo_cofins')
-            ->from('pedido_produto')->join('produtos', 'produtos.id = pedido_produto.produtos_id')
-            ->join('grupos_fiscais_nfce', 'grupos_fiscais_nfce.id = produtos.grupos_fiscais_nfce_id', 'left')
-            ->where('pedido_produto.pedidos_id', $pedido_id)->get()->result();
-        if (empty($produtos)) throw new RuntimeException('Pedido sem produtos para emissao fiscal.');
+        $pedido = $this->CI->fiscal_pedido->pedido($pedido_id);
+        $produtos = $this->CI->fiscal_pedido->produtos($pedido_id);
 
         // A NFC-e (modelo 65) so vale para operacao interna. Entrega em outra UF
         // exige NF-e modelo 55, entao a emissao para antes de tomar rejeicao.
-        $uf_emitente = strtoupper((string) $this->estabelecimento('uf'));
-        $uf_entrega = $this->normalizar_uf($pedido->estado_entrega);
+        $uf_emitente = strtoupper((string) $this->CI->fiscal_pedido->estabelecimento('uf'));
+        $uf_entrega = $this->CI->fiscal_pedido->normalizar_uf($pedido->estado_entrega);
         $tem_entrega = trim((string) $pedido->rua_entrega) !== '';
         if ($uf_entrega !== '' && $uf_entrega !== $uf_emitente) {
             throw new RuntimeException('A NFC-e so vale para operacao dentro de '.$uf_emitente
                 .'. Este pedido tem entrega em '.$uf_entrega.' e precisa de NF-e modelo 55.');
         }
-        // Primeira passagem: valida a regra fiscal de cada produto e apura a
-        // base do rateio antes de montar o payload.
-        $linhas = array();
-        $bases = array();
-        $total_itens = 0.0;
-        foreach ($produtos as $produto) {
-            $regra = $this->regra_produto($produto);
-            if (!$regra) throw new RuntimeException('Produto sem classificacao fiscal: '.$produto->titulo.'. Cadastre sua regra antes de emitir.');
-            $quantidade = max((float) $produto->quantidade, 0.0001);
-            $total = round((float) $produto->valor_item, 2);
-            if ($total <= 0) throw new RuntimeException('Produto com valor invalido: '.$produto->titulo.'.');
-            $linhas[] = array('produto' => $produto, 'regra' => $regra, 'quantidade' => $quantidade, 'total' => $total);
-            $bases[] = $total;
-            $total_itens += $total;
-        }
-        $total_itens = round($total_itens, 2);
-
-        $valor_frete = round((float) $pedido->valor_frete, 2);
-        $valor_desconto = $this->desconto_em_reais($pedido, $total_itens);
-        if ($valor_desconto > $total_itens) {
-            throw new RuntimeException('Desconto maior que o valor dos produtos do pedido.');
-        }
-        // Frete e desconto sao do pedido, mas a SEFAZ os quer por item. O
-        // rateio proporcional evita desconto maior que o valor do proprio item.
-        $rateio_frete = $this->ratear($valor_frete, $bases);
-        $rateio_desconto = $this->ratear($valor_desconto, $bases);
-
-        $itens_payload = array();
-        $itens_registro = array();
-        foreach ($linhas as $indice => $linha) {
-            $produto = $linha['produto'];
-            $regra = $linha['regra'];
-            $total = $linha['total'];
-            $unitario = round($total / $linha['quantidade'], 10);
-            $item_payload = array(
-                'numero_item' => (string) ($indice + 1),
-                'codigo_produto' => (string) $produto->produtos_id,
-                'descricao' => $produto->titulo,
-                'codigo_ncm' => $regra['ncm'], 'cfop' => $regra['cfop'],
-                'unidade_comercial' => 'UN', 'quantidade_comercial' => number_format($linha['quantidade'], 4, '.', ''),
-                'valor_unitario_comercial' => number_format($unitario, 10, '.', ''),
-                'valor_bruto' => number_format($total, 2, '.', ''),
-                'icms_origem' => '0', 'icms_situacao_tributaria' => $regra['csosn'],
-                'pis_situacao_tributaria' => $regra['pis'], 'cofins_situacao_tributaria' => $regra['cofins'],
-            );
-            // CST 49/99 (outras operacoes) usam o grupo PISOutr/COFINSOutr, que
-            // exige base, aliquota e valor. No Simples Nacional sao zerados.
-            if (in_array($regra['pis'], array('49', '99'), true)) {
-                $item_payload['pis_base_calculo'] = '0.00';
-                $item_payload['pis_aliquota_porcentual'] = '0.00';
-                $item_payload['pis_valor'] = '0.00';
-            }
-            if (in_array($regra['cofins'], array('49', '99'), true)) {
-                $item_payload['cofins_base_calculo'] = '0.00';
-                $item_payload['cofins_aliquota_porcentual'] = '0.00';
-                $item_payload['cofins_valor'] = '0.00';
-            }
-            if ($rateio_frete[$indice] > 0) $item_payload['valor_frete'] = number_format($rateio_frete[$indice], 2, '.', '');
-            if ($rateio_desconto[$indice] > 0) $item_payload['valor_desconto'] = number_format($rateio_desconto[$indice], 2, '.', '');
-            $itens_payload[] = $item_payload;
-            $itens_registro[] = array('pedido_produto_id' => $produto->pedido_produto_id, 'produtos_id' => (int) $produto->produtos_id,
-                'descricao' => $produto->titulo, 'quantidade' => $linha['quantidade'], 'valor_unitario' => $unitario,
-                'valor_total' => $total, 'valor_frete' => $rateio_frete[$indice], 'valor_desconto' => $rateio_desconto[$indice],
-                'ncm' => $regra['ncm'], 'cfop' => $regra['cfop'], 'unidade' => 'UN', 'tributacao_json' => json_encode($regra));
-        }
+        $montagem = $this->CI->fiscal_pedido->montar_itens($pedido, $produtos);
+        $linhas = $montagem['linhas'];
+        $rateio_frete = $montagem['rateio_frete'];
+        $itens_payload = $montagem['itens_payload'];
+        $itens_registro = $montagem['itens_registro'];
+        $total_itens = $montagem['total_itens'];
+        $valor_frete = $montagem['valor_frete'];
+        $valor_desconto = $montagem['valor_desconto'];
 
         // Parcelas pagas + duplicatas em aberto (venda faturada, paga no mes).
         $contas = $this->CI->db->select('forma_pgto, valor, status')->from('contas_receber')
@@ -194,7 +202,7 @@ class Nfce_service {
         }
 
         $payload = array(
-            'cnpj_emitente' => $this->cnpj_emitente(),
+            'cnpj_emitente' => $this->CI->fiscal_pedido->cnpj_emitente(),
             'data_emissao' => (new DateTimeImmutable('now', new DateTimeZone('America/Sao_Paulo')))->format(DateTime::ATOM),
             'natureza_operacao' => 'VENDA AO CONSUMIDOR', 'tipo_documento' => '1', 'local_destino' => '1',
             'finalidade_emissao' => '1', 'consumidor_final' => '1', 'presenca_comprador' => $tem_entrega ? '4' : '1',
@@ -277,43 +285,6 @@ class Nfce_service {
         }
     }
 
-    /**
-     * O pedido guarda o desconto em reais ou em percentual, conforme
-     * tipo_desconto. O percentual incide somente sobre os produtos: o frete
-     * entra depois do desconto (ver Site_pedidos::salvar_pedido).
-     */
-    private function desconto_em_reais($pedido, $total_itens)
-    {
-        $valor = (float) $pedido->valor_desconto;
-        if ($valor <= 0) return 0.0;
-        if (strtolower(trim((string) $pedido->tipo_desconto)) === 'porcentagem') {
-            return round($total_itens * $valor / 100, 2);
-        }
-        return round($valor, 2);
-    }
-
-    /** Distribui um valor do pedido entre os itens, proporcional ao valor de cada um. */
-    private function ratear($valor, array $bases)
-    {
-        $rateio = array_fill(0, count($bases), 0.0);
-        $total_base = array_sum($bases);
-        if ($valor <= 0 || $total_base <= 0) return $rateio;
-
-        $acumulado = 0.0;
-        foreach ($bases as $indice => $base) {
-            $rateio[$indice] = round($valor * $base / $total_base, 2);
-            $acumulado += $rateio[$indice];
-        }
-        // O residuo dos arredondamentos vai para o item de maior valor, para que
-        // a soma dos itens continue fechando com o total do pedido.
-        $residuo = round($valor - $acumulado, 2);
-        if (abs($residuo) >= 0.01) {
-            $maior = array_search(max($bases), $bases, true);
-            $rateio[$maior] = round($rateio[$maior] + $residuo, 2);
-        }
-        return $rateio;
-    }
-
     private function endereco_entrega($pedido, $uf_emitente)
     {
         $municipio = trim((string) $pedido->cidade_entrega);
@@ -326,15 +297,15 @@ class Nfce_service {
         $endereco = array(
             // Limites do schema da NF-e: logradouro/complemento 60, numero 60,
             // bairro 60. Texto maior derruba a nota inteira na validacao.
-            'logradouro_destinatario' => $this->limitar($logradouro, 60),
-            'numero_destinatario' => $this->limitar(trim((string) $pedido->numero_entrega) ?: 'S/N', 60),
-            'bairro_destinatario' => $this->limitar($bairro, 60),
+            'logradouro_destinatario' => $this->CI->fiscal_pedido->limitar($logradouro, 60),
+            'numero_destinatario' => $this->CI->fiscal_pedido->limitar(trim((string) $pedido->numero_entrega) ?: 'S/N', 60),
+            'bairro_destinatario' => $this->CI->fiscal_pedido->limitar($bairro, 60),
             'municipio_destinatario' => $municipio,
             'codigo_municipio_destinatario' => $this->codigo_municipio($municipio),
             'uf_destinatario' => $uf_emitente,
         );
         $complemento = trim((string) $pedido->complemento_entrega);
-        if ($complemento !== '') $endereco['complemento_destinatario'] = $this->limitar($complemento, 60);
+        if ($complemento !== '') $endereco['complemento_destinatario'] = $this->CI->fiscal_pedido->limitar($complemento, 60);
         $cep = preg_replace('/\D/', '', (string) $pedido->cep_entrega);
         if (strlen($cep) === 8) $endereco['cep_destinatario'] = $cep;
 
@@ -384,81 +355,12 @@ class Nfce_service {
         return strtoupper(trim(preg_replace('/\s+/', ' ', $texto)));
     }
 
-    private function estabelecimento($campo)
-    {
-        $dados = isset($this->fiscal['estabelecimento']) ? $this->fiscal['estabelecimento'] : array();
-        if (empty($dados[$campo])) {
-            throw new RuntimeException('Dado fiscal do estabelecimento nao configurado: '.$campo.'.');
-        }
-        return $dados[$campo];
-    }
-
-    private function cnpj_emitente()
-    {
-        $cadastrado = preg_replace('/\D/', '', (string) $this->estabelecimento('cnpj'));
-        if (strlen($cadastrado) !== 14) {
-            throw new RuntimeException('CNPJ do estabelecimento fiscal nao foi configurado corretamente.');
-        }
-
-        // O cadastro fiscal e' a fonte da NFC-e e do SINTEGRA. A variavel de
-        // ambiente e' aceita apenas como dupla conferencia opcional: exigir
-        // os dois campos fazia a homologacao ficar bloqueada mesmo com o
-        // emitente ja configurado no sistema.
-        $cnpj_ambiente = preg_replace('/\D/', '', (string) getenv('FOCUS_NFE_CNPJ_EMITENTE'));
-        if ($cnpj_ambiente !== '' && $cnpj_ambiente !== $cadastrado) {
-            throw new RuntimeException('FOCUS_NFE_CNPJ_EMITENTE diverge do CNPJ do estabelecimento em config/fiscal.php.');
-        }
-        return $cadastrado;
-    }
-
-    private function regra_produto($produto)
-    {
-        if (!empty($produto->nfce_ncm) && !empty($produto->nfce_csosn)
-            && !empty($produto->nfce_pis_cst) && !empty($produto->nfce_cofins_cst)) {
-            return array('ncm' => $produto->nfce_ncm, 'csosn' => $produto->nfce_csosn,
-                'pis' => $produto->nfce_pis_cst, 'cofins' => $produto->nfce_cofins_cst,
-                'cfop' => $produto->nfce_cfop ?: '5102');
-        }
-        if (!empty($produto->grupo_ncm)) {
-            return array('ncm' => $produto->grupo_ncm, 'csosn' => $produto->grupo_csosn,
-                'pis' => $produto->grupo_pis, 'cofins' => $produto->grupo_cofins,
-                'cfop' => '5102');
-        }
-        return null;
-    }
-
     private function forma_pagamento_focus($forma)
     {
         // Duplicata (7) vai como 05 Credito Loja: a SEFAZ rejeita tPag 14 na NFC-e (857).
         $mapa = array(1 => '01', 2 => '04', 3 => '03', 4 => '03', 5 => '03', 6 => '03', 7 => '05', 8 => '02', 9 => '17');
         if (!isset($mapa[$forma])) throw new RuntimeException('Forma de pagamento sem mapeamento fiscal.');
         return $mapa[$forma];
-    }
-
-    private function limitar($texto, $max)
-    {
-        $texto = trim((string) $texto);
-        return function_exists('mb_substr') ? trim(mb_substr($texto, 0, $max, 'UTF-8')) : trim(substr($texto, 0, $max));
-    }
-
-    /** Aceita "MG", "mg", "Minas Gerais", "minas gerais"... e devolve a sigla. */
-    private function normalizar_uf($uf)
-    {
-        $uf = trim((string) $uf);
-        if ($uf === '') return '';
-        $sem_acento = strtr($uf, array('á'=>'a','à'=>'a','â'=>'a','ã'=>'a','é'=>'e','ê'=>'e','í'=>'i','ó'=>'o','ô'=>'o','õ'=>'o','ú'=>'u','ç'=>'c',
-            'Á'=>'A','À'=>'A','Â'=>'A','Ã'=>'A','É'=>'E','Ê'=>'E','Í'=>'I','Ó'=>'O','Ô'=>'O','Õ'=>'O','Ú'=>'U','Ç'=>'C'));
-        $chave = strtoupper(preg_replace('/[^a-z ]/i', '', $sem_acento));
-        $chave = preg_replace('/\s+/', ' ', trim($chave));
-        if (strlen($chave) === 2) return $chave;
-        $nomes = array('ACRE' => 'AC', 'ALAGOAS' => 'AL', 'AMAPA' => 'AP', 'AMAZONAS' => 'AM', 'BAHIA' => 'BA',
-            'CEARA' => 'CE', 'DISTRITO FEDERAL' => 'DF', 'ESPIRITO SANTO' => 'ES', 'GOIAS' => 'GO',
-            'MARANHAO' => 'MA', 'MATO GROSSO' => 'MT', 'MATO GROSSO DO SUL' => 'MS', 'MINAS GERAIS' => 'MG',
-            'PARA' => 'PA', 'PARAIBA' => 'PB', 'PARANA' => 'PR', 'PERNAMBUCO' => 'PE', 'PIAUI' => 'PI',
-            'RIO DE JANEIRO' => 'RJ', 'RIO GRANDE DO NORTE' => 'RN', 'RIO GRANDE DO SUL' => 'RS',
-            'RONDONIA' => 'RO', 'RORAIMA' => 'RR', 'SANTA CATARINA' => 'SC', 'SAO PAULO' => 'SP',
-            'SERGIPE' => 'SE', 'TOCANTINS' => 'TO');
-        return isset($nomes[$chave]) ? $nomes[$chave] : $chave;
     }
 
     /** Mensagem legivel da Focus: rejeicao da SEFAZ ou erros de validacao do schema. */

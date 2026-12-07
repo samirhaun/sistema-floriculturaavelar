@@ -247,6 +247,11 @@ class Loja_pedidos extends TEC_Controller {
 
         $data['produtos'] = $this->pedidos_model->get_pedido_produtos($this->input->get('id'));
         $data['nota_fiscal'] = $this->notas_fiscais_model->buscar_por_pedido($this->input->get('id'));
+        // NF-e (modelo 55) do mesmo pedido, para os botoes de emitir/reimprimir/consultar.
+        $data['nota_fiscal_nfe'] = $this->notas_fiscais_model->buscar_por_pedido($this->input->get('id'), 'nfe');
+        $this->config->load('fiscal');
+        $fiscal = $this->config->item('fiscal');
+        $data['nfe_habilitada'] = !empty($fiscal['enabled']) && !empty($fiscal['nfe']['habilitada']);
 
         // A emissao da NFC-e volta para esta tela com o motivo da falha na URL.
         $data['notification'] = null;

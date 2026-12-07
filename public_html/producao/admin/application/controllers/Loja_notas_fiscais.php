@@ -24,8 +24,45 @@ class Loja_notas_fiscais extends TEC_Controller {
         $inicio = $this->input->get('inicio') ?: date('Y-m-01');
         $fim = $this->input->get('fim') ?: date('Y-m-d');
         $status = $this->input->get('status');
-        $data = array('inicio' => $inicio, 'fim' => $fim, 'status' => $status,
-            'notas' => $this->notas_fiscais_model->listar($inicio, $fim, $status));
+        // NFC-e e' o padrao; NF-e e "todos" so aparecem quando escolhidos, para
+        // nao misturar os totais do cupom com o das notas de venda para CNPJ.
+        $tipo = $this->input->get('tipo');
+        if (!in_array($tipo, array('nfce', 'nfe', 'todos'), true)) $tipo = 'nfce';
+
+        $por_pagina = (int) $this->input->get('por_pagina');
+        if (!in_array($por_pagina, array(25, 50, 100), true)) $por_pagina = 25;
+        $pagina = max(1, (int) $this->input->get('pagina'));
+
+        $total = $this->notas_fiscais_model->contar($inicio, $fim, $status, $tipo);
+        $total_paginas = max(1, (int) ceil($total / $por_pagina));
+        if ($pagina > $total_paginas) $pagina = $total_paginas;
+
+        $resumo = array('total' => 0, 'total_valor' => 0.0);
+        foreach ($this->notas_fiscais_model->resumo($inicio, $fim, $tipo) as $linha) {
+            $resumo[$linha->status] = (int) $linha->qtd;
+            $resumo[$linha->status.'_valor'] = (float) $linha->valor;
+            $resumo['total'] += (int) $linha->qtd;
+            $resumo['total_valor'] += (float) $linha->valor;
+        }
+
+        $data = array(
+            'inicio' => $inicio, 'fim' => $fim, 'status' => $status, 'tipo' => $tipo,
+            'notas' => $this->notas_fiscais_model->listar($inicio, $fim, $status, $por_pagina, ($pagina - 1) * $por_pagina, $tipo),
+            'resumo' => $resumo,
+            'pagina' => $pagina,
+            'por_pagina' => $por_pagina,
+            'total' => $total,
+            'total_paginas' => $total_paginas,
+        );
+
+        if ($this->input->get('type')) {
+            $notification = new stdClass;
+            $notification->type = $this->input->get('type');
+            $notification->title = $this->input->get('title');
+            $notification->message = $this->input->get('message');
+            $data['notification'] = $notification;
+        }
+
         $this->montaTela('notas_fiscais/lista', $data);
     }
 
@@ -56,6 +93,34 @@ class Loja_notas_fiscais extends TEC_Controller {
             $mensagem = urlencode($e->getMessage());
         }
         redirect('loja/detalhes-pedido?id='.$pedido_id.'&type=error&title=NFC-e&message='.$mensagem);
+    }
+
+    public function reemitir()
+    {
+        $this->autorizar();
+        $pedido_id = (int) $this->input->post('pedido_id');
+        if (!$pedido_id) show_error('Pedido nao informado.', 400);
+
+        $this->load->library('nfce_service');
+        $tipo = 'success';
+        $titulo = 'Nova emissao NFC-e';
+        try {
+            $usuario_id = (int) $this->session->userdata('usuario')->id;
+            $nota = $this->nfce_service->reemitir_pedido($pedido_id, $usuario_id);
+            if ($nota && $nota->status === 'autorizada') {
+                $mensagem = 'Nova NFC-e autorizada com sucesso.';
+            } else {
+                $tipo = 'error';
+                $motivo = ($nota && !empty($nota->erro)) ? $nota->erro : 'Consulte o retorno da Focus.';
+                $mensagem = 'A nova NFC-e nao foi autorizada: '.$motivo;
+            }
+        } catch (Exception $e) {
+            $tipo = 'error';
+            $mensagem = $e->getMessage();
+            log_message('error', 'Nova emissao NFC-e pedido #'.$pedido_id.': '.$e->getMessage());
+        }
+
+        redirect('loja/notas-fiscais?type='.$tipo.'&title='.rawurlencode($titulo).'&message='.rawurlencode($mensagem));
     }
 
     public function imprimir()

@@ -19,6 +19,27 @@ $config['fiscal'] = array(
     // A Focus deve controlar a numeracao da NFC-e. Ela e' independente da
     // numeracao da NF-e (modelo 55) hoje usada manualmente na Optimus.
     'numeracao_nfce' => 'focus',
+    // NF-e modelo 55 (venda para CNPJ), emitida pelo botao "Emitir NF-e" do
+    // pedido. Segue exigindo fiscal.enabled e o token da Focus.
+    'nfe' => array(
+        'habilitada' => TRUE,
+        // Serie propria da NF-e, separada da serie da Optimus (antes da Focus
+        // assumir a NF-e). E' so documentacao: a serie e o proximo numero sao
+        // configurados no painel da Focus e o payload NAO envia serie nem
+        // numero -- enviar `serie` sem `numero` nao esta garantido na API.
+        // Confirme no painel que a serie abaixo esta ativa com o numero
+        // inicial correto antes da primeira emissao em producao.
+        'serie' => 2,
+        'natureza_operacao' => 'VENDA DE MERCADORIA',
+        // Forma de pagamento (tPag) da duplicata/venda faturada na NF-e:
+        // 14 = Duplicata Mercantil (valida na NF-e 55), 15 = Boleto Bancario.
+        'forma_pagamento_duplicata' => '14',
+        // A Focus autoriza a NF-e de forma assincrona: apos o POST a nota e'
+        // consultada ate esta quantidade de vezes, com a espera (segundos)
+        // entre elas (~10s no total). Depois disso fica "processando".
+        'consultas_apos_envio' => 5,
+        'espera_consulta_segundos' => 2,
+    ),
     // Quando habilitada em producao, emite apos a confirmacao integral do pagamento.
     'emitir_automaticamente' => TRUE,
     'imprimir_automaticamente' => TRUE,

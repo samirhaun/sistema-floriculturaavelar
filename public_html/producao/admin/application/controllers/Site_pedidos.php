@@ -705,7 +705,11 @@ if($id_pedido)
   // Uma falha fiscal nunca desfaz a venda nem cria uma segunda nota.
   $this->config->load('fiscal');
   $fiscal = $this->config->item('fiscal');
-  if ($nfce_emitir_solicitada && !empty($fiscal['enabled'])
+  // Pedido que ja tem NF-e autorizada ou em processamento nao ganha cupom:
+  // seria o mesmo faturamento em duas notas.
+  $this->load->model('loja/notas_fiscais_model');
+  $tem_nfe_ativa = (bool) $this->notas_fiscais_model->pedido_tem_nota_ativa($id_pedido, 'nfe');
+  if ($nfce_emitir_solicitada && !$tem_nfe_ativa && !empty($fiscal['enabled'])
       && ($fiscal['documento_padrao'] ?? null) === 'nfce') {
     try {
       $this->load->library('nfce_service');
