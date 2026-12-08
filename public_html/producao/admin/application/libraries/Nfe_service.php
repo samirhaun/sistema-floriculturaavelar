@@ -143,9 +143,9 @@ class Nfe_service {
     public function validar_disponivel($pedido_id)
     {
         if (!$this->habilitada()) throw new RuntimeException('Emissao de NF-e esta desabilitada.');
-        if ($this->CI->notas_fiscais_model->pedido_tem_nota_ativa($pedido_id, 'nfce')) {
-            throw new RuntimeException('Este pedido ja tem NFC-e autorizada. Nao emita NF-e em dobro.');
-        }
+        // Pedido com NFC-e autorizada tambem pode receber NF-e (cliente CNPJ
+        // que pediu a nota depois do cupom). Decisao do dono: sai como venda
+        // normal, sem referenciar nem cancelar a NFC-e.
     }
 
     public function destinatario_vazio()

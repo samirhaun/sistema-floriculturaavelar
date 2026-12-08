@@ -49,7 +49,7 @@
                     <?php elseif(!empty($nota_fiscal_nfe) && in_array($nota_fiscal_nfe->status, array('processando', 'enviando'), true)): ?>
                         <form method="post" action="<?php echo base_url('loja/nfe/consultar') ?>" style="display:inline"><input type="hidden" name="pedido_id" value="<?php echo (int) $pedido_id ?>"><button class="btn btn-info"><i class="fa fa-search"></i> Consultar NF-e</button></form>
                     <?php elseif(!empty($nota_fiscal) && $nota_fiscal->status === 'autorizada'): ?>
-                        <button type="button" class="btn btn-default" disabled title="Este pedido já tem NFC-e autorizada"><i class="fa fa-file-text-o"></i> Emitir NF-e</button>
+                        <a href="<?php echo base_url('loja/nfe/conferir?pedido='.$pedido_id) ?>" class="btn btn-info" onclick="return confirm('Este pedido já tem NFC-e autorizada. Emitir também a NF-e?');"><i class="fa fa-file-text-o"></i> Emitir NF-e</a>
                     <?php else: ?>
                         <a href="<?php echo base_url('loja/nfe/conferir?pedido='.$pedido_id) ?>" class="btn btn-info"><i class="fa fa-file-text-o"></i> Emitir NF-e</a>
                     <?php endif; ?>
