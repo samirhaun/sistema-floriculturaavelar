@@ -361,6 +361,7 @@ $route['loja/pedidos']                               = "Loja_pedidos/lista";
 $route['loja/notas-fiscais']                         = "Loja_notas_fiscais/lista";
 $route['loja/sintegra']                              = "Loja_notas_fiscais/sintegra";
 $route['loja/sintegra/download']                     = "Loja_notas_fiscais/sintegra_download";
+$route['loja/sintegra/xmls']                         = "Loja_notas_fiscais/sintegra_xmls";
 $route['loja/sintegra/importar-entradas']            = "Loja_notas_fiscais/sintegra_importar_entradas";
 $route['loja/sintegra/entrada-xml']                  = "Loja_notas_fiscais/sintegra_entrada_xml";
 $route['loja/sintegra/excluir-entrada']              = "Loja_notas_fiscais/sintegra_excluir_entrada";

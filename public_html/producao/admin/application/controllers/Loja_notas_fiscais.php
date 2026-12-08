@@ -211,6 +211,114 @@ class Loja_notas_fiscais extends TEC_Controller {
     }
 
     /**
+     * ZIP com os XMLs das vendas autorizadas no mes (NFC-e e NF-e), pedido
+     * pela contabilidade junto com o SINTEGRA. Mesma competencia do arquivo:
+     * data de autorizacao.
+     *
+     * A Focus entrega um XML por requisicao e o mes passa de 800 notas, o
+     * que estoura o tempo de execucao da hospedagem. Cada XML baixado fica
+     * em cache no disco e a pagina se recarrega sozinha ate ter todos; so
+     * entao o ZIP e' montado (rapido, sem rede).
+     */
+    public function sintegra_xmls()
+    {
+        $this->autorizar();
+        $mes = $this->mes_referencia();
+        list($inicio, $fim) = $this->periodo($mes);
+        if (!class_exists('ZipArchive')) {
+            $this->voltar_sintegra($mes, 'error', 'O servidor nao tem a extensao zip do PHP para montar o arquivo de XMLs.');
+            return;
+        }
+        @set_time_limit(120);
+
+        $notas = $this->db->select('id, tipo_documento, serie, numero, chave_acesso, xml_url')
+            ->from('notas_fiscais')
+            ->where('status', 'autorizada')
+            ->where_in('tipo_documento', array('nfce', 'nfe'))
+            ->where('autorizada_em >=', $inicio.' 00:00:00')
+            ->where('autorizada_em <=', $fim.' 23:59:59')
+            ->order_by('autorizada_em', 'ASC')
+            ->get()->result();
+        if (empty($notas)) {
+            $this->voltar_sintegra($mes, 'warning', 'Nenhuma nota autorizada no periodo.');
+            return;
+        }
+
+        $pasta = APPPATH.'cache/xml_fiscal/';
+        if (!is_dir($pasta)) @mkdir($pasta, 0775, true);
+        if (!is_dir($pasta) || !is_writable($pasta)) {
+            $this->voltar_sintegra($mes, 'error', 'A pasta de cache dos XMLs (application/cache/xml_fiscal) nao tem permissao de escrita.');
+            return;
+        }
+
+        // Baixa o que falta por no maximo ~40s; o resto fica para o proximo recarregamento.
+        $comeco = time();
+        $faltando = 0;
+        $falhas = array();
+        foreach ($notas as $nota) {
+            $arquivo = $pasta.$this->nome_xml($nota);
+            if (is_file($arquivo) && filesize($arquivo) > 0) continue;
+            if (empty($nota->xml_url)) {
+                $falhas[] = strtoupper($nota->tipo_documento).' '.$nota->numero.': sem caminho do XML na Focus';
+                continue;
+            }
+            if (time() - $comeco > 40) { $faltando++; continue; }
+            try {
+                $xml = $this->focus_nfe->baixar_arquivo($nota->xml_url);
+                file_put_contents($arquivo, $xml['conteudo']);
+            } catch (Exception $e) {
+                $falhas[] = strtoupper($nota->tipo_documento).' '.$nota->numero.': '.$e->getMessage();
+            }
+        }
+
+        if ($faltando > 0) {
+            $prontas = count($notas) - $faltando - count($falhas);
+            $url = base_url('loja/sintegra/xmls?mes='.$mes);
+            $this->output->set_content_type('text/html; charset=utf-8')->set_output(
+                '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="1;url='.html_escape($url).'">'
+                .'<body style="font-family:sans-serif;padding:40px"><h3>Baixando os XMLs de '.html_escape($mes).' da Focus...</h3>'
+                .'<p>'.$prontas.' de '.count($notas).' prontos. Nao feche esta pagina; o ZIP baixa sozinho no final.</p></body>');
+            return;
+        }
+        if ($falhas) {
+            log_message('error', 'XMLs '.$mes.': '.implode(' | ', $falhas));
+            $this->voltar_sintegra($mes, 'error', count($falhas).' XML(s) nao foram baixados ('.implode('; ', array_slice($falhas, 0, 3))
+                .'). Clique de novo em "Baixar XMLs" para tentar outra vez.');
+            return;
+        }
+
+        $zip_caminho = tempnam(sys_get_temp_dir(), 'xmls');
+        $zip = new ZipArchive();
+        if ($zip->open($zip_caminho, ZipArchive::OVERWRITE) !== true) {
+            $this->voltar_sintegra($mes, 'error', 'Nao foi possivel criar o arquivo ZIP.');
+            return;
+        }
+        foreach ($notas as $nota) {
+            $nome = $this->nome_xml($nota);
+            $zip->addFile($pasta.$nome, ($nota->tipo_documento === 'nfe' ? 'NF-e/' : 'NFC-e/').$nome);
+        }
+        $zip->close();
+
+        $config = $this->config->item('fiscal');
+        $razao = isset($config['estabelecimento']['razao_social']) ? $config['estabelecimento']['razao_social'] : 'ESTABELECIMENTO';
+        $nome_zip = 'XML_VENDAS_'.str_replace(' ', '_', $razao).'_'.date('m_Y', strtotime($inicio)).'.zip';
+        $conteudo = file_get_contents($zip_caminho);
+        @unlink($zip_caminho);
+        $this->output->set_content_type('application/zip')
+            ->set_header('Content-Disposition: attachment; filename="'.$nome_zip.'"')
+            ->set_header('Content-Length: '.strlen($conteudo))
+            ->set_output($conteudo);
+    }
+
+    /** Nome do XML no cache e no ZIP: a chave de acesso (padrao da SEFAZ). */
+    private function nome_xml($nota)
+    {
+        $chave = preg_replace('/\D/', '', (string) $nota->chave_acesso);
+        if (strlen($chave) === 44) return $chave.'-'.($nota->tipo_documento === 'nfe' ? 'nfe' : 'nfce').'.xml';
+        return $nota->tipo_documento.'-'.(int) $nota->id.'.xml';
+    }
+
+    /**
      * Importa XMLs de NF-e de fornecedor para os registros 50 de entrada.
      * Nao movimenta estoque nem contas a pagar.
      */

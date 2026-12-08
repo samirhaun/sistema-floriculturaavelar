@@ -8,6 +8,7 @@
     <div class="col-sm-3" style="padding-top:25px"><button class="btn btn-primary"><i class="fa fa-refresh"></i> Conferir</button></div>
     <?php if (empty($erro) && (!empty($conferencia['documentos']) || !empty($conferencia['entradas']))): ?>
       <div class="col-sm-3" style="padding-top:25px"><a class="btn btn-success" href="<?php echo base_url('loja/sintegra/download?mes='.$mes) ?>"><i class="fa fa-download"></i> Baixar arquivo</a></div>
+      <div class="col-sm-3" style="padding-top:25px"><a class="btn btn-info" href="<?php echo base_url('loja/sintegra/xmls?mes='.$mes) ?>" title="XMLs das NFC-e e NF-e autorizadas no mes, para a contabilidade"><i class="fa fa-file-archive-o"></i> Baixar XMLs (ZIP)</a></div>
     <?php endif ?>
   </form><hr>
 
