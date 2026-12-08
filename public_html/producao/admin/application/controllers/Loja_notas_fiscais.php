@@ -245,10 +245,15 @@ class Loja_notas_fiscais extends TEC_Controller {
             return;
         }
 
-        $pasta = APPPATH.'cache/xml_fiscal/';
-        if (!is_dir($pasta)) @mkdir($pasta, 0775, true);
-        if (!is_dir($pasta) || !is_writable($pasta)) {
-            $this->voltar_sintegra($mes, 'error', 'A pasta de cache dos XMLs (application/cache/xml_fiscal) nao tem permissao de escrita.');
+        // Na Locaweb application/cache nao aceita escrita; a pasta temporaria do PHP
+        // (a mesma das sessoes) aceita e fica fora do diretorio publico.
+        $pasta = NULL;
+        foreach (array(APPPATH.'cache/xml_fiscal/', rtrim(sys_get_temp_dir(), '/\\').'/xml_fiscal_mc/') as $candidata) {
+            if (!is_dir($candidata)) @mkdir($candidata, 0700, true);
+            if (is_dir($candidata) && is_writable($candidata)) { $pasta = $candidata; break; }
+        }
+        if ($pasta === NULL) {
+            $this->voltar_sintegra($mes, 'error', 'Nenhuma pasta com permissao de escrita para guardar os XMLs no servidor.');
             return;
         }
 
