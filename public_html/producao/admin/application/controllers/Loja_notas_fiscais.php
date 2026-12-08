@@ -225,8 +225,9 @@ class Loja_notas_fiscais extends TEC_Controller {
         $this->autorizar();
         $mes = $this->mes_referencia();
         list($inicio, $fim) = $this->periodo($mes);
-        if (!class_exists('ZipArchive')) {
-            $this->voltar_sintegra($mes, 'error', 'O servidor nao tem a extensao zip do PHP para montar o arquivo de XMLs.');
+        // O servidor nao tem a extensao zip; a biblioteca Zip do CodeIgniter e' PHP puro (so precisa de zlib).
+        if (!function_exists('gzcompress')) {
+            $this->voltar_sintegra($mes, 'error', 'O servidor nao tem a extensao zlib do PHP para montar o arquivo de XMLs.');
             return;
         }
         @set_time_limit(120);
@@ -287,23 +288,17 @@ class Loja_notas_fiscais extends TEC_Controller {
             return;
         }
 
-        $zip_caminho = tempnam(sys_get_temp_dir(), 'xmls');
-        $zip = new ZipArchive();
-        if ($zip->open($zip_caminho, ZipArchive::OVERWRITE) !== true) {
-            $this->voltar_sintegra($mes, 'error', 'Nao foi possivel criar o arquivo ZIP.');
-            return;
-        }
+        $this->load->library('zip');
         foreach ($notas as $nota) {
             $nome = $this->nome_xml($nota);
-            $zip->addFile($pasta.$nome, ($nota->tipo_documento === 'nfe' ? 'NF-e/' : 'NFC-e/').$nome);
+            $this->zip->add_data(($nota->tipo_documento === 'nfe' ? 'NF-e/' : 'NFC-e/').$nome, file_get_contents($pasta.$nome));
         }
-        $zip->close();
 
         $config = $this->config->item('fiscal');
         $razao = isset($config['estabelecimento']['razao_social']) ? $config['estabelecimento']['razao_social'] : 'ESTABELECIMENTO';
         $nome_zip = 'XML_VENDAS_'.str_replace(' ', '_', $razao).'_'.date('m_Y', strtotime($inicio)).'.zip';
-        $conteudo = file_get_contents($zip_caminho);
-        @unlink($zip_caminho);
+        $conteudo = $this->zip->get_zip();
+        $this->zip->clear_data();
         $this->output->set_content_type('application/zip')
             ->set_header('Content-Disposition: attachment; filename="'.$nome_zip.'"')
             ->set_header('Content-Length: '.strlen($conteudo))
