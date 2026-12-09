@@ -29,10 +29,15 @@
                 <div class="title-action">
                     <?php
                         // NF-e autorizada/em processamento no pedido: o cupom nao pode ser emitido (nota em dobro).
-                        $nfe_ativa = !empty($nota_fiscal_nfe) && in_array($nota_fiscal_nfe->status, array('autorizada', 'processando', 'enviando'), true);
+                        $nfe_ativa = !empty($nota_fiscal_nfe) && in_array($nota_fiscal_nfe->status, array('autorizada', 'processando', 'enviando', 'cancelando'), true);
+                        $pode_cancelar_nota = check_habilidade('cancelar_notas_fiscais');
                     ?>
                     <?php if(!empty($nota_fiscal) && $nota_fiscal->status === 'autorizada'): ?>
                         <a href="<?php echo base_url('loja/nfce/imprimir?pedido='.$pedido_id) ?>" target="_blank" class="btn btn-success"><i class="fa fa-print"></i> Reimprimir NFC-e</a>
+                        <?php if($pode_cancelar_nota): ?><button type="button" class="btn btn-danger btn-xs" style="margin-top:4px" onclick="cancelarNotaFiscal(<?php echo (int) $nota_fiscal->id ?>, 'NFC-e', <?php echo html_escape(json_encode((string) $nota_fiscal->numero)) ?>)"><i class="fa fa-ban"></i> Cancelar NFC-e</button><?php endif; ?>
+                    <?php elseif(!empty($nota_fiscal) && $nota_fiscal->status === 'cancelando'): ?>
+                        <button type="button" class="btn btn-default" disabled><i class="fa fa-spinner"></i> Cancelando NFC-e...</button>
+                        <?php if($pode_cancelar_nota): ?><button type="button" class="btn btn-danger btn-xs" style="margin-top:4px" title="Use se o cancelamento ficou sem confirmacao" onclick="cancelarNotaFiscal(<?php echo (int) $nota_fiscal->id ?>, 'NFC-e', <?php echo html_escape(json_encode((string) $nota_fiscal->numero)) ?>)"><i class="fa fa-refresh"></i> Tentar cancelar de novo</button><?php endif; ?>
                     <?php elseif($nfe_ativa): ?>
                         <button type="button" class="btn btn-default" disabled title="Este pedido já tem NF-e"><i class="fa fa-qrcode"></i> NFC-e indisponível (NF-e)</button>
                     <?php else: ?>
@@ -46,6 +51,10 @@
                 <div class="title-action">
                     <?php if(!empty($nota_fiscal_nfe) && $nota_fiscal_nfe->status === 'autorizada'): ?>
                         <a href="<?php echo base_url('loja/nfe/imprimir?pedido='.$pedido_id) ?>" target="_blank" class="btn btn-info"><i class="fa fa-file-pdf-o"></i> Reimprimir NF-e</a>
+                        <?php if($pode_cancelar_nota): ?><button type="button" class="btn btn-danger btn-xs" style="margin-top:4px" onclick="cancelarNotaFiscal(<?php echo (int) $nota_fiscal_nfe->id ?>, 'NF-e', <?php echo html_escape(json_encode((string) $nota_fiscal_nfe->numero)) ?>)"><i class="fa fa-ban"></i> Cancelar NF-e</button><?php endif; ?>
+                    <?php elseif(!empty($nota_fiscal_nfe) && $nota_fiscal_nfe->status === 'cancelando'): ?>
+                        <button type="button" class="btn btn-default" disabled><i class="fa fa-spinner"></i> Cancelando NF-e...</button>
+                        <?php if($pode_cancelar_nota): ?><button type="button" class="btn btn-danger btn-xs" style="margin-top:4px" title="Use se o cancelamento ficou sem confirmacao" onclick="cancelarNotaFiscal(<?php echo (int) $nota_fiscal_nfe->id ?>, 'NF-e', <?php echo html_escape(json_encode((string) $nota_fiscal_nfe->numero)) ?>)"><i class="fa fa-refresh"></i> Tentar cancelar de novo</button><?php endif; ?>
                     <?php elseif(!empty($nota_fiscal_nfe) && in_array($nota_fiscal_nfe->status, array('processando', 'enviando'), true)): ?>
                         <form method="post" action="<?php echo base_url('loja/nfe/consultar') ?>" style="display:inline"><input type="hidden" name="pedido_id" value="<?php echo (int) $pedido_id ?>"><button class="btn btn-info"><i class="fa fa-search"></i> Consultar NF-e</button></form>
                     <?php elseif(!empty($nota_fiscal) && $nota_fiscal->status === 'autorizada'): ?>
@@ -71,6 +80,28 @@
         <div id="content-print" class="row">
             <div class="col-lg-12">
                 <div class="wrapper wrapper-content animated fadeInRight">
+                    <?php
+                        $notas_do_pedido = array();
+                        if (!empty($nota_fiscal)) $notas_do_pedido['NFC-e'] = $nota_fiscal;
+                        if (!empty($nota_fiscal_nfe)) $notas_do_pedido['NF-e'] = $nota_fiscal_nfe;
+                        $pedido_cancelado = $pedido && in_array((int) $pedido->status_pedido, array(4, 5), true);
+                    ?>
+                    <?php foreach ($notas_do_pedido as $rotulo_nota => $nota_item): ?>
+                        <?php if ($pedido_cancelado && $nota_item->status === 'autorizada'): ?>
+                        <div class="alert alert-danger hidden-print">
+                            <strong>Pedido cancelado, mas a <?php echo $rotulo_nota ?> nº <?php echo html_escape($nota_item->numero) ?> continua autorizada.</strong>
+                            Cancele a nota (prazo da SEFAZ: <?php echo $rotulo_nota === 'NF-e' ? '24 horas' : '30 minutos' ?> após a emissão). Fora do prazo, fale com a contabilidade.
+                            <?php if ($pode_cancelar_nota): ?><br><button type="button" class="btn btn-danger btn-sm" style="margin-top:8px" onclick="cancelarNotaFiscal(<?php echo (int) $nota_item->id ?>, <?php echo html_escape(json_encode($rotulo_nota)) ?>, <?php echo html_escape(json_encode((string) $nota_item->numero)) ?>)"><i class="fa fa-ban"></i> Cancelar <?php echo $rotulo_nota ?></button><?php endif; ?>
+                        </div>
+                        <?php elseif ($nota_item->status === 'autorizada' && !empty($nota_item->erro) && strpos($nota_item->erro, 'Cancelamento') === 0): ?>
+                        <div class="alert alert-warning hidden-print"><strong><?php echo $rotulo_nota ?> nº <?php echo html_escape($nota_item->numero) ?> continua autorizada.</strong> <?php echo html_escape($nota_item->erro) ?></div>
+                        <?php elseif ($nota_item->status === 'cancelada'): ?>
+                        <div class="alert alert-info hidden-print">
+                            <strong><?php echo $rotulo_nota ?><?php echo $nota_item->numero ? ' nº '.html_escape($nota_item->numero) : '' ?> cancelada</strong><?php echo $nota_item->cancelada_em ? ' em '.date('d/m/Y H:i', strtotime($nota_item->cancelada_em)) : '' ?>.
+                            <?php if (!empty($nota_item->cancelamento_justificativa)): ?>Motivo: <?php echo html_escape($nota_item->cancelamento_justificativa) ?><?php endif; ?>
+                        </div>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
                     <?php if(!empty($nota_fiscal) && in_array($nota_fiscal->status, array('erro', 'rejeitada')) && !empty($nota_fiscal->erro)): ?>
                     <div class="alert alert-danger hidden-print">
                         <strong>NFC-e não emitida<?php echo $nota_fiscal->status === 'rejeitada' ? ' (rejeitada pela SEFAZ)' : ''; ?>:</strong>
@@ -377,6 +408,8 @@
                 return true;
             });
         </script> -->
+
+<?php if (!empty($pode_cancelar_nota)) $this->load->view('notas_fiscais/_cancelar_form', array('origem_cancelamento' => 'pedido')); ?>
 
 <?php if(!empty($notification)): ?>
 <script>

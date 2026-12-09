@@ -53,6 +53,7 @@ class Loja_notas_fiscais extends TEC_Controller {
             'por_pagina' => $por_pagina,
             'total' => $total,
             'total_paginas' => $total_paginas,
+            'pode_cancelar_nota' => check_habilidade('cancelar_notas_fiscais'),
         );
 
         if ($this->input->get('type')) {
@@ -93,6 +94,39 @@ class Loja_notas_fiscais extends TEC_Controller {
             $mensagem = urlencode($e->getMessage());
         }
         redirect('loja/detalhes-pedido?id='.$pedido_id.'&type=error&title=NFC-e&message='.$mensagem);
+    }
+
+    /** Cancela NFC-e ou NF-e autorizada (evento na SEFAZ via Focus). */
+    public function cancelar()
+    {
+        $this->autorizar();
+        $nota_id = (int) $this->input->post('nota_id');
+        if (!$nota_id) show_error('Nota nao informada.', 400);
+        $origem = $this->input->post('origem') === 'pedido' ? 'pedido' : 'lista';
+        $nota = $this->notas_fiscais_model->buscar($nota_id);
+        $rotulo = ($nota && $nota->tipo_documento === 'nfe') ? 'NF-e' : 'NFC-e';
+
+        $tipo = 'success';
+        try {
+            if (!check_habilidade('cancelar_notas_fiscais')) {
+                throw new RuntimeException('Voce nao tem permissao para cancelar notas fiscais.');
+            }
+            $this->load->library('cancelamento_nota');
+            $usuario_id = (int) $this->session->userdata('usuario')->id;
+            $cancelada = $this->cancelamento_nota->cancelar($nota_id, $this->input->post('justificativa'), $usuario_id);
+            $mensagem = $rotulo.' nº '.$cancelada->numero.' cancelada na SEFAZ.';
+        } catch (Exception $e) {
+            $tipo = 'error';
+            $mensagem = $e->getMessage();
+            log_message('error', 'Cancelamento nota #'.$nota_id.': '.$e->getMessage());
+        }
+
+        $query = 'type='.$tipo.'&title='.rawurlencode('Cancelamento '.$rotulo).'&message='.rawurlencode($mensagem);
+        if ($origem === 'pedido' && $nota) {
+            redirect('loja/detalhes-pedido?id='.(int) $nota->pedidos_id.'&'.$query);
+            return;
+        }
+        redirect('loja/notas-fiscais?tipo='.($nota && $nota->tipo_documento === 'nfe' ? 'nfe' : 'nfce').'&'.$query);
     }
 
     public function reemitir()

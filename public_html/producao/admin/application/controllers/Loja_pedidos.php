@@ -216,7 +216,12 @@ class Loja_pedidos extends TEC_Controller {
 
             if($this->pedidos_model->salvar_pedido($db_pedido, $id)){
                 $_GET['type'] = 'success';
-                if($id){
+                $aviso_nota = $this->aviso_nota_de_pedido_cancelado($id, $db_pedido['status_pedido']);
+                if($aviso_nota){
+                    $_GET['type'] = 'warning';
+                    $_GET['title'] = 'Pedido cancelado';
+                    $_GET['message'] = $aviso_nota;
+                }elseif($id){
                     $_GET['title'] = 'Atualização';
                     $_GET['message'] = 'Pedido atualizado com sucesso!';
                 }else{
@@ -306,7 +311,12 @@ class Loja_pedidos extends TEC_Controller {
  */
             if($this->pedidos_model->salvar_pedido($db_pedido, $id)){
                 $_GET['type'] = 'success';
-                if($id){
+                $aviso_nota = $this->aviso_nota_de_pedido_cancelado($id, $db_pedido['status_pedido']);
+                if($aviso_nota){
+                    $_GET['type'] = 'warning';
+                    $_GET['title'] = 'Pedido cancelado';
+                    $_GET['message'] = $aviso_nota;
+                }elseif($id){
                     $_GET['title'] = 'Atualização';
                     $_GET['message'] = 'Pedido atualizado com sucesso!';
                 }else{
@@ -327,6 +337,20 @@ class Loja_pedidos extends TEC_Controller {
             $url = base_url(array('loja', 'pedidos'));
             $this->output->append_output('<script>window.history.replaceState("", "Meritus", "'. $url .'")</script>');
         
+    }
+
+    /** Pedido cancelado (4/5) com NFC-e/NF-e ainda autorizada: texto do aviso, ou null. */
+    private function aviso_nota_de_pedido_cancelado($pedido_id, $status_pedido)
+    {
+        if(!$pedido_id || !in_array((string) $status_pedido, array('4', '5'), true)) return null;
+        $ativas = array();
+        foreach(array('nfce' => 'NFC-e', 'nfe' => 'NF-e') as $tipo => $rotulo){
+            $nota = $this->notas_fiscais_model->buscar_por_pedido($pedido_id, $tipo);
+            if($nota && $nota->status === 'autorizada') $ativas[] = $rotulo.' nº '.$nota->numero;
+            if($nota && $nota->status === 'cancelando') $ativas[] = $rotulo.' nº '.$nota->numero.' (cancelamento ainda sem confirmacao)';
+        }
+        if(!$ativas) return null;
+        return 'Pedido cancelado, mas a '.implode(' e a ', $ativas).' ainda vale como nota. Abra o pedido e cancele a nota.';
     }
 
     public function finalizar_pedido(){

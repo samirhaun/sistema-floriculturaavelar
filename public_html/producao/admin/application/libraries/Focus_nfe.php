@@ -47,6 +47,22 @@ class Focus_nfe {
         return $this->requisitar('GET', '/v2/nfce/'.rawurlencode($referencia));
     }
 
+    /**
+     * Cancelamento sincrono (evento 110111). Sucesso: HTTP 200 com
+     * status "cancelado"; recusa da SEFAZ: status "erro_cancelamento".
+     */
+    public function cancelar_nfce($referencia, $justificativa)
+    {
+        $this->validar_emissao_habilitada();
+        return $this->requisitar('DELETE', '/v2/nfce/'.rawurlencode($referencia), array('justificativa' => $justificativa));
+    }
+
+    public function cancelar_nfe($referencia, $justificativa)
+    {
+        $this->validar_emissao_habilitada();
+        return $this->requisitar('DELETE', '/v2/nfe/'.rawurlencode($referencia), array('justificativa' => $justificativa));
+    }
+
     public function nfes_recebidas($cnpj, $versao = 0, array $parametros = array())
     {
         $this->validar_token();

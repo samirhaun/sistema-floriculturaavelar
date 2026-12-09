@@ -372,6 +372,7 @@ $route['loja/sintegra/importar-entradas']            = "Loja_notas_fiscais/sinte
 $route['loja/sintegra/entrada-xml']                  = "Loja_notas_fiscais/sintegra_entrada_xml";
 $route['loja/sintegra/excluir-entrada']              = "Loja_notas_fiscais/sintegra_excluir_entrada";
 $route['loja/nfce/emitir']                           = "Loja_notas_fiscais/emitir";
+$route['loja/notas-fiscais/cancelar']                = "Loja_notas_fiscais/cancelar";
 $route['loja/nfce/reemitir']                         = "Loja_notas_fiscais/reemitir";
 $route['loja/nfce/imprimir']                         = "Loja_notas_fiscais/imprimir";
 $route['loja/nfce/xml']                              = "Loja_notas_fiscais/xml";

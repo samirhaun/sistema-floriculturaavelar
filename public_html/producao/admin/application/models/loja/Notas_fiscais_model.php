@@ -103,7 +103,13 @@ class Notas_fiscais_model extends CI_Model {
     public function pedido_tem_nota_ativa($pedido_id, $tipo)
     {
         $nota = $this->buscar_por_pedido($pedido_id, $tipo);
-        return ($nota && in_array($nota->status, array('autorizada', 'processando', 'enviando'), true)) ? $nota : null;
+        // 'cancelando': o evento ainda pode ser recusado e a nota seguir valendo.
+        return ($nota && in_array($nota->status, array('autorizada', 'processando', 'enviando', 'cancelando'), true)) ? $nota : null;
+    }
+
+    public function buscar($nota_id)
+    {
+        return $this->db->where('id', (int) $nota_id)->get('notas_fiscais')->row();
     }
 
     private function tipo_valido($tipo)

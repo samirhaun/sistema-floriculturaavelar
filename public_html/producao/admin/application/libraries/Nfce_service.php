@@ -49,12 +49,26 @@ class Nfce_service {
 
         $nota = $this->CI->notas_fiscais_model->buscar_por_pedido($pedido_id);
         if ($nota && $nota->status === 'autorizada') return $nota;
+        if ($nota && $nota->status === 'cancelando') {
+            throw new RuntimeException('A NFC-e deste pedido esta sendo cancelada. Aguarde e tente de novo.');
+        }
+        // Cupom cancelado: a referencia antiga ja foi usada na Focus, entao a
+        // nova emissao (pedido corrigido) sai com outra referencia.
+        if ($nota && $nota->status === 'cancelada' && !$nova_referencia) {
+            $nova_referencia = 'pedido'.$pedido_id.'nfce'.date('YmdHis').substr(md5(uniqid('', true)), 0, 6);
+        }
         $nota_id = $nota ? (int) $nota->id : $this->CI->notas_fiscais_model->criar_pendente($pedido_id, $this->fiscal['ambiente'], $permitir_dinheiro);
         if (!$nota_id) throw new RuntimeException('Nao foi possivel criar a pendencia fiscal do pedido.');
         $nota = $this->CI->notas_fiscais_model->buscar_por_pedido($pedido_id);
 
         if ($nova_referencia) {
-            $this->CI->notas_fiscais_model->atualizar($nota_id, array(
+            // Reserva atomica: so segue quem trocar a referencia que leu. Dois
+            // cliques (reemissao/emissao apos cancelamento) nunca geram dois cupons.
+            $this->CI->db->where('id', (int) $nota_id)
+                ->where('status', $nota->status)
+                ->where('referencia', $nota->referencia)
+                ->update('notas_fiscais', array(
+                'updated_at' => date('Y-m-d H:i:s'),
                 'referencia' => $nova_referencia,
                 'status' => 'pendente',
                 'numero' => null,
@@ -67,7 +81,13 @@ class Nfce_service {
                 'erro' => null,
                 'autorizada_em' => null,
                 'cancelada_em' => null,
+                'cancelamento_justificativa' => null,
+                'cancelamento_xml_url' => null,
+                'cancelada_por' => null,
             ));
+            if ($this->CI->db->affected_rows() !== 1) {
+                throw new RuntimeException('Ja existe uma emissao desta NFC-e em andamento. Aguarde e confira o pedido.');
+            }
             $nota = $this->CI->notas_fiscais_model->buscar_por_pedido($pedido_id);
         }
 

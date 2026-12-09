@@ -312,6 +312,13 @@ class Nfe_service {
         $nova_referencia = null;
         if ($nota) {
             if ($nota->status === 'autorizada') return $nota;
+            if ($nota->status === 'cancelando') {
+                throw new RuntimeException('A NF-e deste pedido esta sendo cancelada. Aguarde e tente de novo.');
+            }
+            // NF-e cancelada: a referencia antiga ja foi usada, a nova sai com outra.
+            if ($nota->status === 'cancelada') {
+                $nova_referencia = 'pedido'.$pedido_id.'nfe'.date('YmdHis').substr(md5(uniqid('', true)), 0, 6);
+            }
             // Envio recente em andamento (duplo clique / outra aba): a Focus
             // pode ainda nao conhecer a referencia e responder 404, o que aqui
             // geraria uma referencia nova e uma segunda NF-e.
@@ -342,6 +349,7 @@ class Nfe_service {
                 'numero' => null, 'serie' => null, 'chave_acesso' => null, 'protocolo' => null,
                 'xml_url' => null, 'danfe_url' => null, 'resposta_json' => null, 'erro' => null,
                 'autorizada_em' => null, 'cancelada_em' => null,
+                'cancelamento_justificativa' => null, 'cancelamento_xml_url' => null, 'cancelada_por' => null,
             );
         }
         $this->CI->db->where('id', (int) $nota_id)
