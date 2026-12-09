@@ -38,6 +38,11 @@ class Nfce_service {
         if ($this->CI->notas_fiscais_model->pedido_tem_nota_ativa($pedido_id, 'nfe')) {
             throw new RuntimeException('Este pedido ja tem NF-e autorizada ou em processamento. Nao emita NFC-e em dobro.');
         }
+        // Venda para pessoa juridica sai so em NF-e (pedido da contabilidade):
+        // cupom + NF-e da mesma venda duplicava o faturamento.
+        if ($this->CI->fiscal_pedido->cliente_tem_cnpj($pedido_id)) {
+            throw new RuntimeException('Cliente com CNPJ: emita a NF-e pelo pedido, nao a NFC-e.');
+        }
         if (!$this->CI->notas_fiscais_model->pedido_pronto_para_emitir($pedido_id, $permitir_dinheiro)) {
             throw new RuntimeException($permitir_dinheiro ? 'A NFC-e so pode ser emitida apos a confirmacao de todas as parcelas.' : 'A NFC-e automatica exige parcelas pagas e um pagamento que nao seja dinheiro. Para venda em dinheiro, emita pelo botao do pedido.');
         }

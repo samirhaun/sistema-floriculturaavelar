@@ -2955,6 +2955,30 @@ $('.data_mask').datepicker({
           return;
         }
 
+        // Cliente com CNPJ sai so em NF-e: nao oferece o cupom.
+        $.getJSON('<?php echo base_url(['site', 'cliente-documento']) ?>', { id: $('[name=clientes_id]').val() })
+          .done(function(resposta) {
+            if (resposta && resposta.cnpj) {
+              swal({
+                title: 'Cliente com CNPJ',
+                text: 'Venda para empresa nao emite cupom. Depois de salvar, emita a NF-e pelo pedido.',
+                type: 'info',
+                confirmButtonText: 'OK, salvar pedido'
+              }, function() {
+                enviar_pedido($formPedido, false, false);
+              });
+              return;
+            }
+            pergunta_cupom_nfce($formPedido);
+          })
+          .fail(function() {
+            // Sem resposta, pergunta normalmente; o servidor ainda bloqueia CNPJ.
+            pergunta_cupom_nfce($formPedido);
+          });
+      }
+
+      function pergunta_cupom_nfce($formPedido)
+      {
         swal({
           title: 'Emitir cupom fiscal?',
           text: 'O pagamento foi confirmado. Deseja emitir a NFC-e desta venda agora?',

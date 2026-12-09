@@ -19,6 +19,15 @@ class Fiscal_pedido {
         $this->fiscal = $this->CI->config->item('fiscal');
     }
 
+    /** Cliente do pedido cadastrado com CNPJ (14 digitos): venda sai em NF-e, nunca em NFC-e. */
+    public function cliente_tem_cnpj($pedido_id)
+    {
+        $row = $this->CI->db->select('clientes.cpf')->from('pedidos')
+            ->join('clientes', 'clientes.id = pedidos.clientes_id', 'left')
+            ->where('pedidos.id', (int) $pedido_id)->get()->row();
+        return $row && strlen(preg_replace('/\D/', '', (string) $row->cpf)) === 14;
+    }
+
     public function pedido($pedido_id)
     {
         $pedido = $this->CI->db->select('pedidos.*, clientes.nome AS cliente_nome, clientes.cpf AS cliente_cpf, clientes.email AS cliente_email, clientes.telefone AS cliente_telefone')

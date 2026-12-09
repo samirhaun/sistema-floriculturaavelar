@@ -214,6 +214,16 @@ public function buscar_clientes()
     ->set_output(json_encode(array('results' => $resultado)));
 }
 
+/** Usado no fechamento da venda: cliente com CNPJ nao recebe a oferta de NFC-e. */
+public function cliente_documento()
+{
+  $cliente = $this->db->select('cpf')->where('id', (int) $this->input->get('id'))->get('clientes')->row();
+  $documento = $cliente ? preg_replace('/\D/', '', (string) $cliente->cpf) : '';
+  $this->output
+    ->set_content_type('application/json')
+    ->set_output(json_encode(array('cnpj' => strlen($documento) === 14)));
+}
+
 private function proximo_dia_util($data)
 {
   $data_util = new DateTime($data);
