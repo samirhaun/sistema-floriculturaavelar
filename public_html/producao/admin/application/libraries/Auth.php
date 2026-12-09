@@ -17,6 +17,9 @@ class Auth {
             && $this->CI->router->class === 'Cli_nfce_homologacao') {
             return;
         }
+        if (is_cli() && $this->CI->router->class === 'Cli_notas_recebidas') {
+            return;
+        }
         $_login_routes = array(
             'Admin/index',
             'Admin/login',

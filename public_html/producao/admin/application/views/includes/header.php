@@ -183,6 +183,7 @@
                             <?php if(check_habilidade('visualizar_pedidos')): ?>
                             <li id="loja-pedidos"><a href="<?php echo base_url(array('loja', 'pedidos')) ?>">Pedidos/Vendas</a></li>
                             <li id="loja-notas-fiscais"><a href="<?php echo base_url(array('loja', 'notas-fiscais')) ?>">NFC-e / NF-e emitidas</a></li>
+                            <li id="loja-notas-recebidas"><a href="<?php echo base_url(array('loja', 'notas-recebidas')) ?>">NF-e recebidas</a></li>
                             <li id="loja-sintegra"><a href="<?php echo base_url(array('loja', 'sintegra')) ?>">Arquivo SINTEGRA</a></li>
                             <?php endif; ?>
 

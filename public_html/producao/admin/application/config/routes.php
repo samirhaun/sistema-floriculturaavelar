@@ -359,6 +359,11 @@ $route['loja/enderecos']                            = "Loja_clientes/lista_ender
 //-->pedidos
 $route['loja/pedidos']                               = "Loja_pedidos/lista";
 $route['loja/notas-fiscais']                         = "Loja_notas_fiscais/lista";
+$route['loja/notas-recebidas']                       = "Loja_notas_recebidas/lista";
+$route['loja/notas-recebidas/buscar']                = "Loja_notas_recebidas/buscar";
+$route['loja/notas-recebidas/reprocessar']           = "Loja_notas_recebidas/reprocessar";
+$route['loja/notas-recebidas/xml']                   = "Loja_notas_recebidas/xml";
+$route['loja/notas-recebidas/pdf']                   = "Loja_notas_recebidas/pdf";
 $route['loja/sintegra']                              = "Loja_notas_fiscais/sintegra";
 $route['loja/sintegra/download']                     = "Loja_notas_fiscais/sintegra_download";
 $route['loja/sintegra/xmls']                         = "Loja_notas_fiscais/sintegra_xmls";

@@ -91,4 +91,48 @@ $config['fiscal'] = array(
     'municipios_ibge' => array(
         'MONTES CLAROS' => '3143302',
     ),
+
+    // NF-e recebidas (MDe/Focus). A busca e a manifestacao usam o token e o
+    // ambiente definidos acima; nenhuma credencial nova fica no repositorio.
+    'notas_recebidas' => array(
+        'habilitada' => TRUE,
+        // Ciencia da operacao automatica: libera o XML completo sem confirmar
+        // nem contestar a compra.
+        'ciencia_automatica' => TRUE,
+        'gerar_contas' => TRUE,
+        // Intervalo minimo entre consultas automaticas.
+        'intervalo_minutos' => 15,
+        // Depois deste prazo sem XML completo, a conta sai com o total do resumo.
+        'espera_xml_horas' => 24,
+        // Plano de contas das contas geradas. O id tem prioridade; sem ele,
+        // o codigo e procurado entre os planos ativos.
+        'plano_contas_id' => NULL,
+        'plano_contas_cod' => '2.1.8',
+        // Notas emitidas antes desta data nao geram conta (protege o historico).
+        // NULL usa a data em que a primeira busca foi feita.
+        'contas_desde' => NULL,
+        // Envia automaticamente para as entradas do SINTEGRA (registro 50)
+        // toda NF-e recebida com XML completo emitida a partir desta data.
+        // Finalidade: a ultima usada para o mesmo fornecedor; sem historico,
+        // combustivel/CFOP x929 vira uso e consumo e o resto usa a padrao.
+        'sintegra_automatico' => TRUE,
+        'sintegra_desde' => '2026-11-01',
+        'sintegra_finalidade_padrao' => 'revenda',
+    ),
+
+    // Consulta direta ao Ambiente Nacional (Distribuicao DF-e + ciencia da
+    // operacao) com o certificado A1 da empresa. O certificado e a senha
+    // ficam no servidor, fora do repositorio (backup em ~/.floricultura-fiscal
+    // no host; copiar para o container se ele for recriado).
+    'sefaz_dfe' => array(
+        'habilitada' => TRUE,
+        'ambiente' => 'producao',
+        'codigo_uf' => '31',
+        'certificado' => '/etc/floricultura-fiscal/certificado.pfx',
+        'senha_arquivo' => '/etc/floricultura-fiscal/senha.txt',
+        // Bundle de ACs atualizado (o da imagem PHP e antigo e nao tem as
+        // raizes usadas hoje pelos servidores da SEFAZ).
+        'cadeia_ca' => '/etc/floricultura-fiscal/ca-bundle.pem',
+        'ignorar_ssl_servidor' => FALSE,
+    ),
 );

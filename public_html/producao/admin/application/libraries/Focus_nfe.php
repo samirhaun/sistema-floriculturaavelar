@@ -47,6 +47,61 @@ class Focus_nfe {
         return $this->requisitar('GET', '/v2/nfce/'.rawurlencode($referencia));
     }
 
+    public function nfes_recebidas($cnpj, $versao = 0, array $parametros = array())
+    {
+        $this->validar_token();
+        $query = array_merge(array('cnpj' => preg_replace('/\D/', '', (string) $cnpj), 'versao' => (int) $versao), $parametros);
+        return $this->requisitar_raw('GET', '/v2/nfes_recebidas?'.http_build_query($query));
+    }
+
+    public function manifestar_nfe_recebida($chave, $tipo = 'ciencia', $justificativa = null)
+    {
+        $this->validar_token();
+        $dados = array('tipo' => $tipo);
+        if ($justificativa !== null && $justificativa !== '') {
+            $dados['justificativa'] = $justificativa;
+        }
+        return $this->requisitar('POST', '/v2/nfes_recebidas/'.rawurlencode($chave).'/manifesto', $dados);
+    }
+
+    public function xml_nfe_recebida($chave)
+    {
+        $this->validar_token();
+        $resposta = $this->requisitar_raw('GET', '/v2/nfes_recebidas/'.rawurlencode($chave).'.xml', null, 'application/xml');
+        if ($resposta['status_http'] !== 200 || trim($resposta['corpo']) === '') {
+            $detalhe = $this->mensagem_resposta($resposta);
+            throw new RuntimeException('Nao foi possivel baixar o XML da NF-e '.$chave.': '.$detalhe);
+        }
+        return $resposta['corpo'];
+    }
+
+    public function pdf_nfe_recebida($chave)
+    {
+        $this->validar_token();
+        $resposta = $this->requisitar_raw('GET', '/v2/nfes_recebidas/'.rawurlencode($chave).'.pdf', null, 'application/pdf');
+        if ($resposta['status_http'] === 302 && !empty($resposta['cabecalhos']['location'])) {
+            $destino = $resposta['cabecalhos']['location'];
+            $curl = curl_init($destino);
+            curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($curl, CURLOPT_FOLLOWLOCATION, true);
+            curl_setopt($curl, CURLOPT_CONNECTTIMEOUT, 10);
+            curl_setopt($curl, CURLOPT_TIMEOUT, 60);
+            $corpo = curl_exec($curl);
+            $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+            $erro = curl_error($curl);
+            curl_close($curl);
+            if ($corpo === false || $status !== 200) {
+                throw new RuntimeException('Nao foi possivel baixar o DANFE da NF-e '.$chave.': HTTP '.$status.' '.$erro);
+            }
+            return $corpo;
+        }
+        if ($resposta['status_http'] !== 200 || $resposta['corpo'] === '') {
+            $detalhe = $this->mensagem_resposta($resposta);
+            throw new RuntimeException('Nao foi possivel baixar o DANFE da NF-e '.$chave.': '.$detalhe);
+        }
+        return $resposta['corpo'];
+    }
+
     public function baixar_arquivo($caminho)
     {
         $this->validar_token();
@@ -95,6 +150,64 @@ class Focus_nfe {
                 : 'FOCUS_NFE_TOKEN_HOMOLOGACAO';
             throw new RuntimeException($variavel.' nao foi configurado no servidor.');
         }
+    }
+
+    private function requisitar_raw($metodo, $rota, $dados = null, $accept = 'application/json')
+    {
+        $url_base = $this->configuracao['ambiente'] === 'producao'
+            ? $this->configuracao['focus_nfe_url_producao']
+            : $this->configuracao['focus_nfe_url_homologacao'];
+
+        $cabecalhos = array('Accept: '.$accept);
+        if ($dados !== null) {
+            $cabecalhos[] = 'Content-Type: application/json';
+        }
+
+        $recebidos = array();
+        $curl = curl_init(rtrim($url_base, '/').$rota);
+        curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($curl, CURLOPT_CUSTOMREQUEST, $metodo);
+        curl_setopt($curl, CURLOPT_USERPWD, $this->token_acesso().':');
+        curl_setopt($curl, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
+        curl_setopt($curl, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($curl, CURLOPT_TIMEOUT, 60);
+        curl_setopt($curl, CURLOPT_HTTPHEADER, $cabecalhos);
+        curl_setopt($curl, CURLOPT_HEADERFUNCTION, function ($curl, $linha) use (&$recebidos) {
+            $partes = explode(':', $linha, 2);
+            if (count($partes) === 2) {
+                $recebidos[strtolower(trim($partes[0]))] = trim($partes[1]);
+            }
+            return strlen($linha);
+        });
+        if ($dados !== null) {
+            curl_setopt($curl, CURLOPT_POSTFIELDS, json_encode($dados));
+        }
+
+        $corpo = curl_exec($curl);
+        $erro = curl_error($curl);
+        $status_http = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        curl_close($curl);
+
+        if ($corpo === false) {
+            throw new RuntimeException('Falha de comunicacao com a Focus NFe: '.$erro);
+        }
+
+        return array(
+            'status_http' => $status_http,
+            'corpo' => $corpo,
+            'json' => json_decode($corpo, true),
+            'cabecalhos' => $recebidos,
+        );
+    }
+
+    public function mensagem_resposta(array $resposta)
+    {
+        if (is_array($resposta['json'])) {
+            $codigo = isset($resposta['json']['codigo']) ? $resposta['json']['codigo'].': ' : '';
+            $mensagem = isset($resposta['json']['mensagem']) ? $resposta['json']['mensagem'] : $resposta['corpo'];
+            return trim($codigo.$mensagem);
+        }
+        return 'HTTP '.$resposta['status_http'].' '.mb_substr(trim(strip_tags($resposta['corpo'])), 0, 250);
     }
 
     private function requisitar($metodo, $rota, $dados = null)
