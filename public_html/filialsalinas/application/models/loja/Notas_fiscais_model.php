@@ -109,7 +109,15 @@ class Notas_fiscais_model extends CI_Model {
         return $this->db->trans_status();
     }
 
-    public function listar($inicio = null, $fim = null, $status = null)
+    private function aplicar_filtros($inicio, $fim, $status)
+    {
+        $this->db->where('notas_fiscais.tipo_documento', 'nfce');
+        if ($inicio) $this->db->where('notas_fiscais.created_at >=', $inicio.' 00:00:00');
+        if ($fim) $this->db->where('notas_fiscais.created_at <=', $fim.' 23:59:59');
+        if ($status) $this->db->where('notas_fiscais.status', $status);
+    }
+
+    public function listar($inicio = null, $fim = null, $status = null, $limite = null, $offset = 0)
     {
         // A nota tem seu proprio valor_total desde a migration 012; o do pedido
         // vem com apelido para nao colidir no resultado.
@@ -117,11 +125,31 @@ class Notas_fiscais_model extends CI_Model {
         $this->db->from('notas_fiscais');
         $this->db->join('pedidos', 'pedidos.id = notas_fiscais.pedidos_id');
         $this->db->join('clientes', 'clientes.id = pedidos.clientes_id', 'left');
-        $this->db->where('notas_fiscais.tipo_documento', 'nfce');
-        if ($inicio) $this->db->where('notas_fiscais.created_at >=', $inicio.' 00:00:00');
-        if ($fim) $this->db->where('notas_fiscais.created_at <=', $fim.' 23:59:59');
-        if ($status) $this->db->where('notas_fiscais.status', $status);
+        $this->aplicar_filtros($inicio, $fim, $status);
         $this->db->order_by('notas_fiscais.id', 'DESC');
+        if ($limite !== null) $this->db->limit((int) $limite, max(0, (int) $offset));
+        return $this->db->get()->result();
+    }
+
+    public function contar($inicio = null, $fim = null, $status = null)
+    {
+        $this->db->from('notas_fiscais');
+        $this->db->join('pedidos', 'pedidos.id = notas_fiscais.pedidos_id');
+        $this->aplicar_filtros($inicio, $fim, $status);
+        return (int) $this->db->count_all_results();
+    }
+
+    /**
+     * Quantidade e valor por situacao no periodo. Usa o mesmo valor exibido
+     * na lista (valor_total da nota, com fallback para o total do pedido).
+     */
+    public function resumo($inicio = null, $fim = null)
+    {
+        $this->db->select('notas_fiscais.status, COUNT(*) AS qtd, SUM(IFNULL(notas_fiscais.valor_total, pedidos.valor_total)) AS valor', false);
+        $this->db->from('notas_fiscais');
+        $this->db->join('pedidos', 'pedidos.id = notas_fiscais.pedidos_id');
+        $this->aplicar_filtros($inicio, $fim, null);
+        $this->db->group_by('notas_fiscais.status');
         return $this->db->get()->result();
     }
 }

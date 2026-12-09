@@ -24,8 +24,32 @@ class Loja_notas_fiscais extends TEC_Controller {
         $inicio = $this->input->get('inicio') ?: date('Y-m-01');
         $fim = $this->input->get('fim') ?: date('Y-m-d');
         $status = $this->input->get('status');
-        $data = array('inicio' => $inicio, 'fim' => $fim, 'status' => $status,
-            'notas' => $this->notas_fiscais_model->listar($inicio, $fim, $status));
+
+        $por_pagina = (int) $this->input->get('por_pagina');
+        if (!in_array($por_pagina, array(25, 50, 100), true)) $por_pagina = 25;
+        $pagina = max(1, (int) $this->input->get('pagina'));
+
+        $total = $this->notas_fiscais_model->contar($inicio, $fim, $status);
+        $total_paginas = max(1, (int) ceil($total / $por_pagina));
+        if ($pagina > $total_paginas) $pagina = $total_paginas;
+
+        $resumo = array('total' => 0, 'total_valor' => 0.0);
+        foreach ($this->notas_fiscais_model->resumo($inicio, $fim) as $linha) {
+            $resumo[$linha->status] = (int) $linha->qtd;
+            $resumo[$linha->status.'_valor'] = (float) $linha->valor;
+            $resumo['total'] += (int) $linha->qtd;
+            $resumo['total_valor'] += (float) $linha->valor;
+        }
+
+        $data = array(
+            'inicio' => $inicio, 'fim' => $fim, 'status' => $status,
+            'notas' => $this->notas_fiscais_model->listar($inicio, $fim, $status, $por_pagina, ($pagina - 1) * $por_pagina),
+            'resumo' => $resumo,
+            'pagina' => $pagina,
+            'por_pagina' => $por_pagina,
+            'total' => $total,
+            'total_paginas' => $total_paginas,
+        );
         $this->montaTela('notas_fiscais/lista', $data);
     }
 
