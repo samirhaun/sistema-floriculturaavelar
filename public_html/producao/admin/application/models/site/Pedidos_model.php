@@ -423,6 +423,14 @@ private function campo_taxa_maquininha($forma_pgto)
 
     public function salvar_produtos_pedidos($dados, $pedido_id = null){
 
+        // Linha de produto deixada em branco no formulario chega com produtos_id
+        // vazio e derruba o insert inteiro (FK): descarta antes de gravar.
+        if(is_array($dados)){
+            $dados = array_values(array_filter($dados, function($linha){
+                return is_array($linha) && isset($linha['produtos_id']) && (int) $linha['produtos_id'] > 0;
+            }));
+        }
+
         if(empty($dados) || !is_array($dados)){
             log_message('error', 'Produtos do pedido preservados: tentativa de salvar lista vazia para pedido #'.(int) $pedido_id);
             return false;
